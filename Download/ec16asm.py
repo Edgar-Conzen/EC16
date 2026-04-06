@@ -64,6 +64,8 @@ I_OPC = 3
 
 # list of mnemonics extracted from column 0 of 'instructions'
 mnemonics : list = []
+# list of number of args per mnemonic
+num_of_args : list = []
 # list of first arguments extracted from column 1 of 'instructions'
 args1 : list = []
 # list of second arguments extracted from column 2 of 'instructions'
@@ -73,7 +75,7 @@ args2 : list = []
 special_args : tuple = ('', '#S8', '#U8', '#U16')
 
 # tuple of number arguments
-num_args : tuple = ('#S8', '#U8', '#U16')
+numerical_args : tuple = ('#S8', '#U8', '#U16')
 
 # each instruction gets assigned a calculated number to identify it
 fingerprint : list = []
@@ -122,7 +124,14 @@ linenum : int = 0  # holds number of current source code line
 extmem_cnt : int = 0  # counter for external memory location (0..65535)
 intmem_cnt : int = 0  # counter for internal memory location (0..255)
 
+include_tree : list = [] #l ist of included code parts
+include_pos : list = [] # numerical index of included files
+prev_inc_size : int = 0 # number of lines of previous include
+prev_inc_pos : int = 0  # line number of previous include
+prev_rest : int = 0
 
+source_name : str = "" # name of the source file that contains an error
+source_line : int = 0  # number of the faulty line
 
 def readsourcefile(file):  #read source file into 'single_source', convert to lower case
     global linenum
@@ -130,7 +139,6 @@ def readsourcefile(file):  #read source file into 'single_source', convert to lo
         with open(file, "rt", encoding='UTF-8') as f:
             # simply read in source file and convert it to lower case
             for sourceline in f:
-                # sourceline = sourceline.lower()
                 single_source.append(sourceline)
     except FileNotFoundError:
         # if the first ('main') file is not found, only error message
@@ -142,9 +150,46 @@ def readsourcefile(file):  #read source file into 'single_source', convert to lo
             with open(listing_name, 'w', encoding="utf-8") as listing:
                 listing.writelines(full_source)
             print('Error gathering asm files! Include file "' + file + '" not found.')
-            print('See file "' + listing_name + '" at line '  + str(linenum+1))
+            calc_source_line(linenum+1) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[linenum])
             sys.exit()
+
+    if len(single_source) == 0:
+        print('Error reading include file!')
+        print('File "' + file + '" is empty')
+        sys.exit()
+
+
+# re-evaluate the exact location of an error: source file and line number
+def calc_source_line (listing_line): 
+    
+    global source_name, source_line
+    addup_all : int = 0 # counts the code lines until the error line is exceeded
+    addup_cur : int = 0 # counts only the code lines of the affected source file
+    inc_file_num : int = 0 # pointer to indexed list of included files
+    
+    # count all included lines until error line is reached or just exceeded
+    # include_tree: list of all code fragments (source file, number of lines)
+    for i, block in enumerate(include_tree):
+        addup_all += block[1]
+        if addup_all >= listing_line:
+            break
+
+    # block[0] now contains the source file (index), thus the name
+    inc_file_num = block[0]
+
+    # now count the lines of the faulty source file up to this point
+    for j in range (0, i+1):
+        if include_tree[j][0] == inc_file_num:
+            addup_cur += include_tree[j][1]
+    # get the name of the source file
+    source_name = list_of_filenames[inc_file_num]
+    # calculate the line number in source file
+    source_line = listing_line - (addup_all - addup_cur)
+
+    return 
+    
 
 
 # scan 'full_source' for 'include' directives
@@ -165,8 +210,9 @@ def find_include():
                 with open(listing_name, 'w', encoding="utf-8") as listing:
                     listing.writelines(full_source)
                 print('Error in INCLUDE directive!')
-                print('See file "' + listing_name + '" at line '  + str(linenum+1))
-                print(full_source[i])
+                calc_source_line(linenum+1) #ok
+                print('See file "' + source_name + '" at line '  + str(source_line))
+                print(full_source[linenum])
                 sys.exit()
             filename = asmlinesplit[1]
             return True 
@@ -178,13 +224,15 @@ def getnum(number):
         value=int(number, 0)
     except (TypeError, ValueError):
         print('Error: Integer expected. (Perhaps label not defined?)')
-        print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+        calc_source_line(line[C_LNUM]) #ok
+        print('See file "' + source_name + '" at line '  + str(source_line))
         print(full_source[line[C_LNUM] - 1])
         sys.exit()
     if 0 <= value <=65535 : 
         return value
     print('Error: Number too big, must be 0 .. 65535')
-    print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+    calc_source_line(line[C_LNUM]) #ok
+    print('See file "' + source_name + '" at line '  + str(source_line))
     print(full_source[line[C_LNUM] - 1])
     sys.exit()
    
@@ -231,8 +279,9 @@ def add_to_code():
 
 
     if fp not in fingerprint:
-        print('Error! Unknown instruction')
-        print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+        print('Error! Unknown label, wrong or missing arguments')
+        calc_source_line(line[C_LNUM]) #ok
+        print('See file "' + source_name + '" at line '  + str(source_line))
         print(full_source[line[C_LNUM] - 1])
         sys.exit()
 
@@ -283,13 +332,15 @@ def exec_directive():
     if line[C_MNE]=='equ':
         if len(line)!=4:
             print('Error in EQU directive!')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         value = getnum(line[C_ARG1])
         if value < 0 or value > 65535:
             print('Error: Value out of range 0..65535')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         # search index of linenumber in list lbl_line
@@ -301,7 +352,8 @@ def exec_directive():
     elif line[C_MNE]=='org_e':
         if len(line)!=4:
             print('Error in ORG_E directive!')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         if line[C_ARG1] in lbl_name:
@@ -309,21 +361,24 @@ def exec_directive():
             value = lbl_value[idx]
             if value == -1:
                 print('Error: Label value has to be defined before usage')
-                print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+                calc_source_line(line[C_LNUM]) #ok
+                print('See file "' + source_name + '" at line '  + str(source_line))
                 print(full_source[line[C_LNUM] - 1])
                 sys.exit()
         else:
             value = getnum(line[C_ARG1])
-        if value < 0 or value > 65535:
-            print('Error: Value out of range 0..65535')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
-            print(full_source[line[C_LNUM] - 1])
-            sys.exit()
+#         if value < 0 or value > 65535:
+#             print('Error: Value out of range 0..65535')
+#             calc_source_line(line[C_LNUM])
+#             print('See file "' + source_name + '" at line '  + str(source_line))
+#             print(full_source[line[C_LNUM] - 1])
+#             sys.exit()
         
         if value < extmem_cnt:
             print('Error: address counter must not be set back')
             print('Current value : ' + '0x%04X' % extmem_cnt + '   New value : ' + '0x%04X' % value)
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
             
@@ -333,7 +388,8 @@ def exec_directive():
     elif line[C_MNE]=='org_i':
         if len(line)!=4:
             print('Error in ORG_I directive!')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         if line[C_ARG1] in lbl_name:
@@ -341,14 +397,16 @@ def exec_directive():
             value = lbl_value[idx]
             if value == -1:
                 print('Error: Label value has to be defined before usage')
-                print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+                calc_source_line(line[C_LNUM]) #ok
+                print('See file "' + source_name + '" at line '  + str(source_line))
                 print(full_source[line[C_LNUM] - 1])
                 sys.exit()
         else:
             value = getnum(line[C_ARG1])
         if value < 0 or value > 255:
             print('Error: Value out of range 0..255')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
 
@@ -359,7 +417,8 @@ def exec_directive():
     elif line[C_MNE]=='res_i':
         if len(line)!=4:
             print('Error in RES_I directive! Wrong number of arguments')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         # get the number of words to reserve
@@ -369,9 +428,10 @@ def exec_directive():
         # an already defined label
         elif line[C_ARG1] in lbl_name :
             value = lbl_value[lbl_name.index(line[C_ARG1])]
-        if value == -1 :
+        if value == -1:
             print('Error: Argument must be an integer or an already defined label')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM])
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
 
@@ -383,7 +443,8 @@ def exec_directive():
         intmem_cnt+=value
         if intmem_cnt > 256:
             print('Error: Exceeded INTMEM range 0..255')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]) + ' or previous')
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line) + ' or previous')
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
 
@@ -392,7 +453,8 @@ def exec_directive():
     elif line[C_MNE]=='res_e':
         if len(line)!=4:
             print('Error in RES_E directive! Wrong number of arguments')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
         # insert current EXTMEM address for listing
@@ -406,7 +468,8 @@ def exec_directive():
             value = lbl_value[lbl_name.index(line[C_ARG2])]
         if value == -1 :
             print('Error: Argument must be an integer or an already defined label')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
 
@@ -419,7 +482,8 @@ def exec_directive():
         extmem_cnt+=value
         if extmem_cnt > 65536:
             print('Error: Exceeded EXTMEM range 0..65535')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]) + ' or previous')
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line) + ' or previous')
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
 
@@ -430,7 +494,8 @@ def exec_directive():
 
         if dw_e_len <4:
             print('Error in DW_E directive! No arguments found.')
-            print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+            calc_source_line(line[C_LNUM]) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[line[C_LNUM] - 1])
             sys.exit()
  
@@ -443,16 +508,10 @@ def exec_directive():
         for x in line[C_ARG1:dw_e_len] :
             if testnum(x) == True :
                 value = getnum(x)
-                if value < 0 or value > 65535:
-                    print('Error: Value out of range 0..65535')
-                    print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
-                    print(full_source[line[C_LNUM] - 1])
-                    sys.exit()
                 line.append('0x%04X' % value)
                 extmem_cnt += 1
             elif x in lbl_name :
-                value = lbl_value[lbl_name.index(x)]
-                line.append('0x%04X' % value)
+                line.append(x)
                 extmem_cnt += 1
             else :
                 if x[0]=='"' and x[-1]=='"' and len(x)>2:
@@ -462,7 +521,8 @@ def exec_directive():
                         extmem_cnt += 1
                 else:
                     print('Error: Invalid argument')
-                    print('See file "' + listing_name + '" at line '  + str(line[C_LNUM]))
+                    calc_source_line(line[C_LNUM]) #ok
+                    print('See file "' + source_name + '" at line '  + str(source_line))
                     print(full_source[line[C_LNUM] - 1])
                     sys.exit()
         
@@ -470,6 +530,7 @@ def exec_directive():
 
     return
 
+   
 
 # ################################################################################
 # ################################################################################
@@ -481,6 +542,12 @@ def exec_directive():
 for instr in instructions:
     if instr[I_MNE] not in mnemonics:
         mnemonics.append(instr[0])
+        if instr[I_ARG1] == '':
+            num_of_args.append(0)
+        elif instr[I_ARG2] == '':
+            num_of_args.append(1)
+        else:
+            num_of_args.append(2)
     if (instr[I_ARG1] not in args1) and (instr[I_ARG1] not in special_args):
         args1.append(instr[I_ARG1])
     if (instr[I_ARG2] not in args2) and (instr[I_ARG2] not in special_args):
@@ -492,12 +559,12 @@ for instr in instructions:
     fp = mnemonics.index(instr[I_MNE]) * 65536
     # 'special_args' count as zero, so start with 1
     if instr[I_ARG1] != '':  # '' counts as zero
-        if instr[I_ARG1] in num_args:
+        if instr[I_ARG1] in numerical_args:
             fp += 256
         else:
             fp += (args1.index(instr[I_ARG1]) + 2) * 256
     if instr[I_ARG2] != '':  # '' counts as zero
-        if instr[I_ARG2] in num_args:
+        if instr[I_ARG2] in numerical_args:
             fp += 1
         else:
             fp += (args2.index(instr[I_ARG2]) + 2)
@@ -530,31 +597,47 @@ if len(sys.argv) == 2:
 else:
     print('Error in command line! Usage: ec16asm.py "mainfile.asm"')
     sys.exit()
-    
-readsourcefile(filename)  #read the 'main' source file into list 'single_source'
-full_source = single_source  #copy 'single_source' into 'full_source'
+
+#read the 'main' source file into list 'single_source'
+readsourcefile(filename)  
+# copy 'single_source' into 'full_source'
+full_source = single_source
+# generate entries for include tree
+include_pos.append(0)
+include_tree.append([include_pos[-1], len(single_source)]) #level, length
+# notice number of lines
+prev_inc_size = 0
 single_source = []  #empty 'single_source' for possible include files
 
 #scan 'full_source' for include directive
 while find_include() == True :
     # include directive found, so comment it out and mark it with '; -> '
     full_source[linenum] = '; -> ' + full_source[linenum]
-    filename = filename.strip('\"')
     # ensure that no file is included more than once
+    filename = filename.strip('\"')
     if os.path.abspath(filename) not in list_of_filenames:
+        # add name to list
+        list_of_filenames.append(os.path.abspath(filename))
         # read include file into 'single_source'
         readsourcefile(filename)
+        # create tree entries for included file
+        include_pos.append(include_pos[-1] + 1)
+        include_tree.append([include_pos[-1], len(single_source)])
+        # set linenum to where single_source is included in full_source
         linenum += 1
-        # insert include file into 'full_source' 
+        # insert include file
         full_source[linenum:linenum] = single_source
-        # mark the end of the include file
-        endmarker = '; -> end of included file "' + filename + '"\n'
-        linenum_temp = linenum+len(single_source)
-        full_source[linenum_temp:linenum_temp] = [endmarker]
+        # check if include directive is on the last line
+        prev_rest = linenum - prev_inc_pos - prev_inc_size
+        if prev_rest != 0:
+            include_tree.append([include_tree[-2][0], include_tree[-2][1] - prev_rest] )
+            include_tree[-3][1] = prev_rest
+        else:
+            include_tree.append(include_tree.pop(-2))
+        prev_inc_pos = linenum
+        prev_inc_size = len(single_source)
         single_source = []  #empty 'single_source' for possible next include files
         # register the filename
-        list_of_filenames.append(os.path.abspath(filename))
-        # linenum += 1
     else:
         # if the file is already included only add a comment
         linenum += 1
@@ -606,12 +689,15 @@ for linenum, asmline in enumerate(full_source):
         # label already existing?
         if asmlinesplit[1] in lbl_name:
             print('Error: redeclaration of label')
-            print('See "' + listing_name + '" at line '  + str(linenum+1))
+            calc_source_line(linenum+1) #ok
+            print('See file "' + source_name + '" at line '  + str(source_line))
             print(full_source[linenum])
             sys.exit()            
         # label must not be the only string in a line
         if len(asmlinesplit) < 3:
-            print('Error: Orphaned Label. See "' + listing_name + '" at line '  + str(linenum+1))
+            print('Error: Orphaned Label')
+            calc_source_line(linenum+1) #ok
+            print('See "' + source_name + '" at line '  + str(source_line))
             print(full_source[linenum])
             sys.exit()
         # Test for valid label then add line number and label to resp. list
@@ -619,6 +705,8 @@ for linenum, asmline in enumerate(full_source):
             lbl_name.append(asmlinesplit[1])
         else :
             print("Error: invalid label. Use only a-z, 0-9 and underscore, don't start with a number")
+            calc_source_line(linenum+1) #ok
+            print('See "' + source_name + '" at line '  + str(source_line))
             print(full_source[linenum])
             sys.exit()
         lbl_line.append(asmlinesplit[0])
@@ -626,14 +714,31 @@ for linenum, asmline in enumerate(full_source):
         lbl_value.append(-1)
 
     elif asmlinesplit[1] in named_args : 
-        print("Error! Do not use reserved names as a label")
-        print(full_source[linenum])
+        print("Error! Do not use reserved names as a label") #fixme: unreachable, mehrfache nop kein fehler
+        calc_source_line(linenum)
+        print('See "' + source_name + '" at line '  + str(source_line))
         sys.exit()
-
+#
     if asmlinesplit[2] in mnemonics:
-        while len(asmlinesplit) < 5:
-            asmlinesplit.append('')
-        asmlinesplit.extend([''] + [''] + [''] + [''] + [''])
+        if 2 < len(asmlinesplit) < 6:
+            while len(asmlinesplit) < 5:
+                asmlinesplit.append('')
+            asmlinesplit.extend([''] + [''] + [''] + [''] + [''])
+        else:
+            print("Error! Too many arguments")
+            calc_source_line(linenum+1)
+            print('See "' + source_name + '" at line '  + str(source_line))
+            print(full_source[linenum])
+            sys.exit()
+
+        noa = num_of_args[mnemonics.index(asmlinesplit[2])]
+        if (noa == 0 and asmlinesplit[3] != '') or (noa == 1 and asmlinesplit[4] != ''):
+            print("Error! Too many arguments")
+            calc_source_line(linenum+1)
+            print('See "' + source_name + '" at line '  + str(source_line))
+            print(full_source[linenum])
+            sys.exit()
+
     code.append(asmlinesplit)
 
 
@@ -647,7 +752,8 @@ for linenum, line in enumerate(code):
         exec_directive()
     else:
         print('Error: Mnemonic or directive expected.')
-        print('See "' + listing_name + '" at line '  + str(line[C_LNUM]))
+        calc_source_line(line[C_LNUM]) #ok
+        print('See file "' + source_name + '" at line '  + str(source_line))
         print(full_source[line[C_LNUM] - 1])
         sys.exit(1)
 
@@ -676,7 +782,8 @@ for linenum, line in enumerate(code):
             u8temp = getnum(line[C_OPCLO])
             if u8temp > 255 :
                 print('Error: Argument too big, must be 0 .. 255')
-                print('See "' + listing_name + '" at line '  + str(line[C_LNUM]))
+                calc_source_line(line[C_LNUM]) #ok
+                print('See file "' + source_name + '" at line '  + str(source_line))
                 print(full_source[line[C_LNUM] - 1])
                 sys.exit(1)
             code[linenum][C_OPC] = '0x%04X' % (getnum(line[C_OPC]) + getnum(line[C_OPCLO]))
@@ -686,7 +793,8 @@ for linenum, line in enumerate(code):
             offset = targetaddr - curraddr - 1
             if (offset > 128) or (offset < -127) :
                 print('Error: Destination out of reach (-127 .. +128)')
-                print('See "' + listing_name + '" at line '  + str(line[C_LNUM]))
+                calc_source_line(line[C_LNUM]) #ok
+                print('See file "' + source_name + '" at line '  + str(source_line))
                 print(full_source[line[C_LNUM] - 1])
                 sys.exit(1)
             if offset < 0 :
