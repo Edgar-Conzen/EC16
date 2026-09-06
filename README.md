@@ -1,3 +1,4 @@
+![Besucher](https://visitor-badge.laobi.icu/badge?page_id=Edgar-Conzen.EC16)
 # EC16
 The EC16 is a 16-bit soft microprocessor for FPGAs written in VHDL.
 
