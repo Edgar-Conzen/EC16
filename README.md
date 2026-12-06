@@ -8,9 +8,9 @@ The EC16 is a 16-bit soft microprocessor for FPGAs written in VHDL.
 - 16-bit data width
 - 16-bit address space for external memory (code, data and I/O)
 - 256 word internal memory (registers, stack, scratch pad memory)
-- 50 instructions
+- 51 instructions
   * instruction length: mostly single word, only 4 instructions with two words
-  * speed: 18 one-cycle, 15 two-cycle, 9 three-cycle, 8 one/two-cycle (branch)
+  * speed: 18 two-cycle, 16 three-cycle, 9 four-cycle, 8 two/three-cycle (branch)
 - 4 maskable prioritized interrupts
 
 The EC16 is implemented as an open source Lattice Radiant Project [EC16_on_ICE](https://github.com/Edgar-Conzen/EC16_on_ICE) for the [ICY40 board](https://github.com/Edgar-Conzen/ICY40), 
